@@ -108,7 +108,7 @@ export default function Dashboard({ withSearch = false }: { withSearch?: boolean
 
   const search = withSearch && (
     <div className="hero">
-      <h1>Iuran lingkungan RT02 - Puri Delta Asri 9, terbuka untuk semua warga</h1>
+      <h1>Iuran lingkungan RT03/RW07 - Puri Delta Asri 9, terbuka untuk semua warga</h1>
       <p>Cari nomor rumah Anda untuk melihat status iuran tanpa perlu login.</p>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nomor rumah, contoh G1-01" autoComplete="off" />
       {q && (found.length
