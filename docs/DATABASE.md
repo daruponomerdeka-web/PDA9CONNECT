@@ -27,7 +27,7 @@ erDiagram
 | `audit_log` | Riwayat semua perubahan data (siapa, kapan, sebelum dan sesudah) |
 
 Tampilan dan fungsi yang dipakai aplikasi:
-- Pengurus: `v_house_balance` (tunggakan per rumah), `v_invoice_status`, `v_cash_ledger` (buku kas), `render_billing_message(house_id)`, `generate_invoices()`.
+- Pengurus: `v_house_balance` (tunggakan per rumah), `v_invoice_status`, `v_cash_ledger` (buku kas), `render_billing_message(house_id)`, `generate_invoices()`, `apply_fee_rules(mulai_bulan, pratinjau)` (terapkan iuran terbaru ke semua tagihan), dan `v_monthly_dues` (rekap iuran per bulan).
 - Warga tanpa login (tanpa data pribadi): `public_dashboard()`, `public_block_grid()`, `public_house_status('G1-17')`, `public_monthly(bulan)` (grafik 1-24 bulan).
 
 ## Keamanan
