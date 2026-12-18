@@ -199,6 +199,59 @@ begin
   return n;
 end $$;
 
+-- Terapkan aturan iuran terbaru ke SEMUA tagihan rumah aktif mulai bulan tertentu.
+-- p_dry_run = true hanya menghitung dampak (pratinjau), tidak mengubah data.
+create function public.apply_fee_rules(
+  p_from    date    default (date_trunc('month', current_date::timestamp))::date,
+  p_dry_run boolean default false
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_from date := (date_trunc('month', p_from::timestamp))::date;
+  v_to   date := (date_trunc('month', current_date::timestamp))::date;
+  v_updated integer; v_created integer; v_delta numeric;
+begin
+  if not public.has_permission('fees.manage') then
+    raise exception 'Tidak berwenang mengubah tagihan' using errcode = '42501';
+  end if;
+
+  select count(*), coalesce(sum(public.fee_for(h.status, i.period) - i.amount), 0)
+    into v_updated, v_delta
+  from public.invoices i join public.houses h on h.id = i.house_id
+  where h.is_active and i.period >= v_from
+    and public.fee_for(h.status, i.period) is not null
+    and i.amount <> public.fee_for(h.status, i.period);
+
+  select count(*) into v_created
+  from public.houses h
+  cross join generate_series(v_from::timestamp, v_to::timestamp, interval '1 month') g
+  where h.is_active and public.fee_for(h.status, g::date) is not null
+    and not exists (select 1 from public.invoices i where i.house_id = h.id and i.period = g::date);
+
+  if not p_dry_run then
+    update public.invoices i set amount = public.fee_for(h.status, i.period)
+    from public.houses h
+    where h.id = i.house_id and h.is_active and i.period >= v_from
+      and public.fee_for(h.status, i.period) is not null
+      and i.amount <> public.fee_for(h.status, i.period);
+
+    insert into public.invoices (house_id, period, amount)
+    select h.id, g::date, public.fee_for(h.status, g::date)
+    from public.houses h
+    cross join generate_series(v_from::timestamp, v_to::timestamp, interval '1 month') g
+    where h.is_active and public.fee_for(h.status, g::date) is not null
+    on conflict (house_id, period) do nothing;
+
+    insert into public.audit_log (table_name, record_id, action, new_data, actor)
+    values ('invoices', null, 'UPDATE',
+            jsonb_build_object('from', v_from, 'updated', v_updated, 'created', v_created, 'delta', v_delta),
+            (select auth.uid()));
+  end if;
+
+  return jsonb_build_object('from', v_from, 'updated', v_updated, 'created', v_created,
+                            'delta', v_delta, 'dry_run', p_dry_run);
+end $$;
+
 -- Isi kata-kata pesan WhatsApp dari template.
 create function public.render_billing_message(p_house_id uuid, p_template text default null) returns text
 language plpgsql stable security definer set search_path = '' as $$
@@ -315,6 +368,14 @@ create view public.v_invoice_status as
   select s.*, h.code as house_code from private.invoice_status s
   join public.houses h on h.id = s.house_id where public.has_permission('payments.read');
 
+-- Rekap iuran per bulan (jumlah rumah, tagihan, terbayar, kurang).
+create view public.v_monthly_dues as
+  select s.period, count(*)::int as houses, sum(s.amount) as billed,
+         sum(s.amount - s.outstanding) as paid, sum(s.outstanding) as outstanding
+  from private.invoice_status s join public.houses h on h.id = s.house_id
+  where h.is_active and public.has_permission('payments.read')
+  group by s.period;
+
 -- =====================================================================
 -- Fungsi publik untuk warga (tanpa login, tanpa data pribadi seperti HP)
 -- =====================================================================
@@ -399,9 +460,9 @@ insert into public.role_permissions (role_id, permission)
     unnest(array['houses.read','payments.read','payments.write','expenses.read','expenses.write','reports.read']) p
   where r.code = 'bendahara';
 
--- Visitor diisi 0 sampai admin menetapkan nominalnya.
+-- Tetap Rp 15.000 per bulan. Visitor diisi 0 sampai admin menetapkan nominalnya (menu Iuran).
 insert into public.fee_rules (status, amount, effective_from) values
-  ('tetap', 35000, (date_trunc('year', current_date::timestamp))::date),
+  ('tetap', 15000, (date_trunc('year', current_date::timestamp))::date),
   ('visitor', 0,   (date_trunc('year', current_date::timestamp))::date);
 
 insert into public.expense_categories (name) values
@@ -437,10 +498,11 @@ grant select, insert, update, delete on
   public.invoices, public.payments, public.expense_categories, public.expenses,
   public.message_templates, public.billing_reminders to authenticated;
 grant select on public.permissions, public.audit_log to authenticated;
-grant select on public.v_house_balance, public.v_cash_ledger, public.v_invoice_status to authenticated;
+grant select on public.v_house_balance, public.v_cash_ledger, public.v_invoice_status, public.v_monthly_dues to authenticated;
 
 grant execute on function public.is_staff(), public.has_permission(text), public.fee_for(public.resident_status, date),
-  public.generate_invoices(date, date), public.render_billing_message(uuid, text) to authenticated;
+  public.generate_invoices(date, date), public.apply_fee_rules(date, boolean),
+  public.render_billing_message(uuid, text) to authenticated;
 grant execute on function public.public_dashboard(), public.public_block_grid(),
   public.public_house_status(text), public.public_monthly(integer) to anon, authenticated;
 
