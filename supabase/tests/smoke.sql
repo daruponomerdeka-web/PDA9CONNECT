@@ -10,6 +10,9 @@ insert into public.profiles (id, full_name, role_id)
 insert into public.profiles (id, full_name, role_id)
   select '00000000-0000-0000-0000-0000000000b2', 'Bendahara Uji', id from public.roles where code = 'bendahara';
 
+do $$ begin assert (select amount from public.fee_rules where status = 'tetap') = 15000, 'iuran Tetap bawaan harus 15000'; end $$;
+update public.fee_rules set amount = 35000 where status = 'tetap';  -- angka uji
+
 -- ===== Admin menambah warga =====
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
@@ -28,6 +31,7 @@ do $$ declare r record; begin
   assert r.months_overdue = 2, 'harus kurang 2 bulan, dapat ' || r.months_overdue;
   assert r.outstanding = 70000, 'tunggakan harus 70000';
 end $$;
+do $$ begin assert (select count(*) from public.v_monthly_dues) = extract(month from current_date)::int, 'rekap bulanan harus satu baris per bulan'; end $$;
 -- pembayaran sebagian
 insert into public.payments (house_id, amount) select id, 20000 from public.houses where code = 'G1-17';
 do $$ declare r record; begin
@@ -60,6 +64,26 @@ do $$ declare m text; begin
 end $$;
 insert into public.billing_reminders (house_id, message, outstanding, months_overdue)
   select id, 'tes', 50000, 2 from public.houses where code = 'G1-17';
+
+-- ===== Admin: ubah nominal iuran lalu terapkan ke semua tagihan =====
+insert into public.fee_rules (status, amount, effective_from)
+  values ('tetap', 40000, (date_trunc('month', current_date::timestamp))::date)
+  on conflict (status, effective_from) do update set amount = excluded.amount;
+do $$ declare r jsonb; cur date := (date_trunc('month', current_date::timestamp))::date; begin
+  r := public.apply_fee_rules(cur, true);
+  assert (r ->> 'updated')::int = 1 and (r ->> 'delta')::numeric = 5000, 'pratinjau salah: ' || r;
+  assert (select i.amount from public.invoices i join public.houses h on h.id = i.house_id where h.code = 'G1-17' and i.period = cur) = 35000, 'pratinjau tidak boleh mengubah data';
+  r := public.apply_fee_rules(cur, false);
+  assert (select i.amount from public.invoices i join public.houses h on h.id = i.house_id where h.code = 'G1-17' and i.period = cur) = 40000, 'tagihan bulan ini harus jadi 40000';
+  assert (public.apply_fee_rules(cur, false) ->> 'updated')::int = 0, 'menerapkan ulang tidak boleh mengubah lagi';
+  assert (select count(*) from public.invoices i where i.period < cur and i.amount = 40000) = 0, 'bulan lalu tidak boleh berubah';
+end $$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false);
+do $$ begin
+  begin perform public.apply_fee_rules(); assert false, 'bendahara tidak boleh menerapkan iuran';
+  exception when others then if sqlerrm like 'bendahara%' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
 
 -- ===== Warga (anon): hanya fungsi publik =====
 reset role; set role anon;

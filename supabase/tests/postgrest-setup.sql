@@ -12,3 +12,5 @@ insert into public.profiles (id, full_name, role_id)
   select '00000000-0000-0000-0000-0000000000a1', 'Admin Uji', id from public.roles where code = 'admin';
 insert into public.profiles (id, full_name, role_id)
   select '00000000-0000-0000-0000-0000000000b2', 'Bendahara Uji', id from public.roles where code = 'bendahara';
+
+update public.fee_rules set amount = 35000 where status = 'tetap';  -- angka uji
