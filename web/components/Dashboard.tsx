@@ -108,9 +108,9 @@ export default function Dashboard({ withSearch = false }: { withSearch?: boolean
 
   const search = withSearch && (
     <div className="hero">
-      <h1>Iuran lingkungan RT03/RW07 - Puri Delta Asri 9, terbuka untuk semua warga</h1>
+      <h1>Iuran lingkungan Puri Delta Asri 9, terbuka untuk semua warga</h1>
       <p>Cari nomor rumah Anda untuk melihat status iuran tanpa perlu login.</p>
-      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nomor rumah, contoh G1-01" autoComplete="off" />
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nomor rumah, contoh G1-17" autoComplete="off" />
       {q && (found.length
         ? <div className="cells" style={{ marginTop: 8 }}>{found.map((g) => <Cell key={g.code} g={g} />)}</div>
         : <p style={{ marginTop: 8 }}>{data && data.grid.length === 0 ? 'Data warga belum diisi oleh pengurus.' : 'Nomor rumah tidak ditemukan. Coba format seperti G1-17.'}</p>)}

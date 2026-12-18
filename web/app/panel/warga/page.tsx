@@ -33,11 +33,18 @@ function HouseForm({ house, canPay, onDone, onClose }: { house: Row | null; canP
         const { data, error } = await sb().from('houses').insert(payload).select('id').single();
         if (error) throw error;
         if (f.paidUntil > 0 && canPay) {
-          const period = new Date().toISOString().slice(0, 8) + '01';
-          const fee = await sb().rpc('fee_for', { p_status: f.status, p_period: period });
-          const amount = Number(fee.data) * f.paidUntil;
-          if (amount > 0) {
-            const { error: e2 } = await sb().from('payments').insert({ house_id: data.id, amount, note: `Iuran dibayar sampai ${MN[f.paidUntil - 1]}` });
+          // Satu pembayaran per bulan, bertanggal di bulannya masing-masing (tidak menumpuk di bulan terakhir).
+          const now = new Date(), year = now.getFullYear();
+          const upto = `${year}-${String(f.paidUntil).padStart(2, '0')}-01`;
+          const inv = await sb().from('invoices').select('period,amount').eq('house_id', data.id).lte('period', upto).order('period');
+          if (inv.error) throw inv.error;
+          const today = now.toISOString().slice(0, 10);
+          const rows = (inv.data ?? []).filter((i: Row) => Number(i.amount) > 0).map((i: Row) => {
+            const d10 = String(i.period).slice(0, 8) + '10';
+            return { house_id: data.id, amount: i.amount, paid_at: d10 > today ? today : d10, note: `Iuran awal (dibayar sampai ${MN[f.paidUntil - 1]})` };
+          });
+          if (rows.length) {
+            const { error: e2 } = await sb().from('payments').insert(rows);
             if (e2) throw e2;
           }
         }

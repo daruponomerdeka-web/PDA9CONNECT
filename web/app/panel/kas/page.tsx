@@ -4,7 +4,7 @@ import { sb } from '@/lib/supabase';
 import { Row, dateId, errMsg, rp } from '@/lib/format';
 import { useLoad } from '@/lib/useLoad';
 import { useMe } from '@/lib/me';
-import { saveReportPdf } from '@/lib/report';
+import { saveReportPdf, saveReportXlsx } from '@/lib/report';
 import { Confirm, ErrorBox, Field, Modal } from '@/components/ui';
 
 function ExpenseForm({ cats, onDone, onClose }: { cats: Row[]; onDone: () => void; onClose: () => void }) {
@@ -61,6 +61,12 @@ export default function Kas() {
     setMsg('');
     try { await saveReportPdf(chosen); } catch (e) { setMsg(errMsg(e)); }
   }
+  async function xlsx() {
+    const chosen = rows.filter((r) => sel.has(r.id));
+    if (!chosen.length) { setMsg('Centang transaksi yang ingin dimasukkan ke laporan, atau tekan Pilih semua.'); return; }
+    setMsg('');
+    try { await saveReportXlsx(chosen); } catch (e) { setMsg(errMsg(e)); }
+  }
   async function remove() {
     if (!del) return;
     const { error } = await sb().from(del.kind === 'masuk' ? 'payments' : 'expenses').delete().eq('id', del.id);
@@ -75,10 +81,11 @@ export default function Kas() {
         <div className="act">
           <button className="btn sm ghost" onClick={() => setSel(new Set(rows.map((r) => r.id)))}>Pilih semua</button>
           <button className="btn sm ghost" onClick={pdf}>Laporan PDF</button>
+          <button className="btn sm ghost" onClick={xlsx}>Laporan Excel</button>
           {me.can('expenses.write') && <button className="btn sm gr" onClick={() => setExp(true)}>Catat pengeluaran</button>}
         </div>
       </div>
-      <small>Centang transaksi yang ingin dimasukkan ke laporan PDF.</small>
+      <small>Centang transaksi yang ingin dimasukkan ke laporan PDF atau Excel (isinya sama).</small>
       <ErrorBox text={err || msg} />
       {data && rows.length === 0 && <p className="mu">Belum ada transaksi.</p>}
       {rows.map((r) => (
