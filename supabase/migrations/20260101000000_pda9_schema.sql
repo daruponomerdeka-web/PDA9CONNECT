@@ -5,6 +5,14 @@
 -- (role dan izin bisa diatur admin).
 -- =====================================================================
 
+-- Pengaman: skema ini hanya untuk database kosong.
+do $$ begin
+  if exists (select 1 from pg_type t join pg_namespace n on n.oid = t.typnamespace
+             where n.nspname = 'public' and t.typname = 'resident_status') then
+    raise exception 'Skema PDA9 sudah terpasang. Untuk memperbarui tanpa menghapus data, jalankan pda9-upgrade.sql. Untuk mulai dari nol, jalankan pda9-reset.sql lebih dulu.';
+  end if;
+end $$;
+
 create schema if not exists private;
 
 -- ---------- 1. Tipe data -------------------------------------------
@@ -52,6 +60,9 @@ create table public.houses (
   phone         text check (phone is null or phone ~ '^62[0-9]{8,13}$'),   -- format WhatsApp: 62812...
   status        public.resident_status not null default 'tetap',
   is_active     boolean not null default true,                              -- nonaktif = tidak ditagih, riwayat tetap ada
+  billing_start date not null default (date_trunc('month', current_date::timestamp))::date
+                check (billing_start = (date_trunc('month', billing_start::timestamp))::date),  -- mulai ditagih (warga baru di tengah tahun)
+  custom_fee    numeric(12,0) check (custom_fee is null or custom_fee >= 0),  -- iuran khusus per bulan; kosong = ikut aturan umum (fee_rules)
   notes         text,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
@@ -113,6 +124,17 @@ create table public.expenses (
   created_at   timestamptz not null default now()
 );
 create index expenses_date_idx on public.expenses(spent_at);
+
+-- Pemasukan manual di luar iuran (donasi, sewa fasilitas, dan lain-lain), wajib berketerangan.
+create table public.incomes (
+  id          uuid primary key default gen_random_uuid(),
+  amount      numeric(12,0) not null check (amount > 0),
+  received_at date not null default current_date,
+  description text not null check (length(trim(description)) > 0),
+  recorded_by uuid not null default auth.uid() references auth.users(id),
+  created_at  timestamptz not null default now()
+);
+create index incomes_date_idx on public.incomes(received_at);
 
 -- ---------- 7. Penagihan WhatsApp ------------------------------------
 create table public.message_templates (
@@ -189,11 +211,11 @@ begin
     raise exception 'Tidak berwenang membuat tagihan' using errcode = '42501';
   end if;
   insert into public.invoices (house_id, period, amount)
-  select h.id, g::date, public.fee_for(h.status, g::date)
+  select h.id, g::date, coalesce(h.custom_fee, public.fee_for(h.status, g::date))
   from public.houses h
   cross join generate_series(date_trunc('month', p_from::timestamp),
                              date_trunc('month', p_to::timestamp), interval '1 month') g
-  where h.is_active and public.fee_for(h.status, g::date) is not null
+  where h.is_active and g::date >= h.billing_start and coalesce(h.custom_fee, public.fee_for(h.status, g::date)) is not null
   on conflict (house_id, period) do nothing;
   get diagnostics n = row_count;
   return n;
@@ -203,7 +225,8 @@ end $$;
 -- p_dry_run = true hanya menghitung dampak (pratinjau), tidak mengubah data.
 create function public.apply_fee_rules(
   p_from    date    default (date_trunc('month', current_date::timestamp))::date,
-  p_dry_run boolean default false
+  p_dry_run boolean default false,
+  p_house   uuid    default null          -- isi untuk menerapkan ke satu rumah saja (iuran khusus)
 ) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -215,36 +238,38 @@ begin
     raise exception 'Tidak berwenang mengubah tagihan' using errcode = '42501';
   end if;
 
-  select count(*), coalesce(sum(public.fee_for(h.status, i.period) - i.amount), 0)
+  select count(*), coalesce(sum(coalesce(h.custom_fee, public.fee_for(h.status, i.period)) - i.amount), 0)
     into v_updated, v_delta
   from public.invoices i join public.houses h on h.id = i.house_id
-  where h.is_active and i.period >= v_from
-    and public.fee_for(h.status, i.period) is not null
-    and i.amount <> public.fee_for(h.status, i.period);
+  where h.is_active and i.period >= v_from and (p_house is null or h.id = p_house)
+    and coalesce(h.custom_fee, public.fee_for(h.status, i.period)) is not null
+    and i.amount <> coalesce(h.custom_fee, public.fee_for(h.status, i.period));
 
   select count(*) into v_created
   from public.houses h
   cross join generate_series(v_from::timestamp, v_to::timestamp, interval '1 month') g
-  where h.is_active and public.fee_for(h.status, g::date) is not null
+  where h.is_active and (p_house is null or h.id = p_house) and g::date >= h.billing_start
+    and coalesce(h.custom_fee, public.fee_for(h.status, g::date)) is not null
     and not exists (select 1 from public.invoices i where i.house_id = h.id and i.period = g::date);
 
   if not p_dry_run then
-    update public.invoices i set amount = public.fee_for(h.status, i.period)
+    update public.invoices i set amount = coalesce(h.custom_fee, public.fee_for(h.status, i.period))
     from public.houses h
-    where h.id = i.house_id and h.is_active and i.period >= v_from
-      and public.fee_for(h.status, i.period) is not null
-      and i.amount <> public.fee_for(h.status, i.period);
+    where h.id = i.house_id and h.is_active and i.period >= v_from and (p_house is null or h.id = p_house)
+      and coalesce(h.custom_fee, public.fee_for(h.status, i.period)) is not null
+      and i.amount <> coalesce(h.custom_fee, public.fee_for(h.status, i.period));
 
     insert into public.invoices (house_id, period, amount)
-    select h.id, g::date, public.fee_for(h.status, g::date)
+    select h.id, g::date, coalesce(h.custom_fee, public.fee_for(h.status, g::date))
     from public.houses h
     cross join generate_series(v_from::timestamp, v_to::timestamp, interval '1 month') g
-    where h.is_active and public.fee_for(h.status, g::date) is not null
+    where h.is_active and (p_house is null or h.id = p_house) and g::date >= h.billing_start
+      and coalesce(h.custom_fee, public.fee_for(h.status, g::date)) is not null
     on conflict (house_id, period) do nothing;
 
     insert into public.audit_log (table_name, record_id, action, new_data, actor)
-    values ('invoices', null, 'UPDATE',
-            jsonb_build_object('from', v_from, 'updated', v_updated, 'created', v_created, 'delta', v_delta),
+    values ('invoices', p_house::text, 'UPDATE',
+            jsonb_build_object('from', v_from, 'updated', v_updated, 'created', v_created, 'delta', v_delta, 'house', p_house),
             (select auth.uid()));
   end if;
 
@@ -290,16 +315,20 @@ begin
   return null;
 end $$;
 
--- Pemicu: rumah baru atau diaktifkan kembali langsung dibuatkan tagihan tahun berjalan
+-- Pemicu: rumah baru, diaktifkan kembali, atau mulai-ditagih diubah -> tagihan disesuaikan.
+-- Tagihan dibuat mulai bulan bergabung (bukan Januari) sampai bulan berjalan.
 create function private.backfill_house() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  if tg_op = 'UPDATE' then
+    delete from public.invoices where house_id = new.id and period < new.billing_start;
+  end if;
   if new.is_active then
     insert into public.invoices (house_id, period, amount)
-    select new.id, g::date, public.fee_for(new.status, g::date)
-    from generate_series(date_trunc('year', current_date::timestamp),
+    select new.id, g::date, coalesce(new.custom_fee, public.fee_for(new.status, g::date))
+    from generate_series(greatest(date_trunc('year', current_date::timestamp), date_trunc('month', new.billing_start::timestamp)),
                          date_trunc('month', current_date::timestamp), interval '1 month') g
-    where public.fee_for(new.status, g::date) is not null
+    where coalesce(new.custom_fee, public.fee_for(new.status, g::date)) is not null
     on conflict (house_id, period) do nothing;
   end if;
   return null;
@@ -307,12 +336,13 @@ end $$;
 
 create trigger houses_touch    before update on public.houses   for each row execute function private.touch();
 create trigger profiles_touch  before update on public.profiles for each row execute function private.touch();
-create trigger houses_backfill after insert or update of is_active on public.houses
+create trigger houses_backfill after insert or update of is_active, billing_start on public.houses
   for each row execute function private.backfill_house();
 
 create trigger audit_houses    after insert or update or delete on public.houses     for each row execute function private.audit();
 create trigger audit_payments  after insert or update or delete on public.payments   for each row execute function private.audit();
 create trigger audit_expenses  after insert or update or delete on public.expenses   for each row execute function private.audit();
+create trigger audit_incomes   after insert or update or delete on public.incomes     for each row execute function private.audit();
 create trigger audit_fee_rules after insert or update or delete on public.fee_rules  for each row execute function private.audit();
 create trigger audit_profiles  after insert or update or delete on public.profiles   for each row execute function private.audit();
 create trigger audit_roles     after insert or update or delete on public.roles      for each row execute function private.audit();
@@ -341,7 +371,10 @@ select h.id as house_id, h.code, h.block, h.number, h.resident_name, h.phone, h.
        coalesce(p.paid, 0)                                    as paid,
        greatest(coalesce(b.billed, 0) - coalesce(p.paid, 0), 0) as outstanding,
        coalesce(o.months_overdue, 0)                          as months_overdue,
-       coalesce(o.overdue_periods, '{}'::date[])              as overdue_periods
+       coalesce(o.overdue_periods, '{}'::date[])              as overdue_periods,
+       h.billing_start,
+       h.custom_fee,
+       coalesce(h.custom_fee, public.fee_for(h.status, (date_trunc('month', current_date::timestamp))::date)) as monthly_fee
 from public.houses h
 left join (select house_id, sum(amount) as billed from public.invoices group by house_id) b on b.house_id = h.id
 left join (select house_id, sum(amount) as paid   from public.payments group by house_id) p on p.house_id = h.id
@@ -350,13 +383,16 @@ left join (select house_id,
                   array_agg(period order by period) filter (where outstanding > 0) as overdue_periods
            from private.invoice_status group by house_id) o on o.house_id = h.id;
 
--- Buku kas gabungan: pemasukan iuran dan pengeluaran.
+-- Buku kas gabungan: iuran, pemasukan manual, dan pengeluaran. Kolom source menunjukkan tabel asalnya.
 create view private.cash_ledger as
 select p.id, 'masuk'::text as kind, p.paid_at as tx_date, p.amount,
-       'Iuran ' || h.code as description, h.code as house_code, null::text as category
+       'Iuran ' || h.code as description, h.code as house_code, null::text as category, 'iuran'::text as source
 from public.payments p join public.houses h on h.id = p.house_id
 union all
-select e.id, 'keluar', e.spent_at, e.amount, e.description, null, c.name
+select i.id, 'masuk', i.received_at, i.amount, i.description, null, 'Pemasukan manual', 'pemasukan'
+from public.incomes i
+union all
+select e.id, 'keluar', e.spent_at, e.amount, e.description, null, c.name, 'pengeluaran'
 from public.expenses e left join public.expense_categories c on c.id = e.category_id;
 
 -- Tampilan untuk pengurus (dibatasi izin lewat has_permission)
@@ -384,6 +420,10 @@ create function public.public_dashboard() returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
     'balance',            (select coalesce(sum(case when kind = 'masuk' then amount else -amount end), 0) from private.cash_ledger),
+    'income_year',        (select coalesce(sum(amount), 0) from private.cash_ledger
+                           where kind = 'masuk' and tx_date >= (date_trunc('year', current_date::timestamp))::date),
+    'spending_year',      (select coalesce(sum(amount), 0) from private.cash_ledger
+                           where kind = 'keluar' and tx_date >= (date_trunc('year', current_date::timestamp))::date),
     'income_this_month',  (select coalesce(sum(amount), 0) from private.cash_ledger
                            where kind = 'masuk' and tx_date >= (date_trunc('month', current_date::timestamp))::date),
     'outstanding_total',  (select coalesce(sum(outstanding), 0) from private.house_balance where is_active),
@@ -484,6 +524,7 @@ alter table public.invoices           enable row level security;
 alter table public.payments           enable row level security;
 alter table public.expense_categories enable row level security;
 alter table public.expenses           enable row level security;
+alter table public.incomes            enable row level security;
 alter table public.message_templates  enable row level security;
 alter table public.billing_reminders  enable row level security;
 alter table public.audit_log          enable row level security;
@@ -495,13 +536,13 @@ grant usage on schema public to anon, authenticated;
 
 grant select, insert, update, delete on
   public.roles, public.role_permissions, public.profiles, public.houses, public.fee_rules,
-  public.invoices, public.payments, public.expense_categories, public.expenses,
+  public.invoices, public.payments, public.expense_categories, public.expenses, public.incomes,
   public.message_templates, public.billing_reminders to authenticated;
 grant select on public.permissions, public.audit_log to authenticated;
 grant select on public.v_house_balance, public.v_cash_ledger, public.v_invoice_status, public.v_monthly_dues to authenticated;
 
 grant execute on function public.is_staff(), public.has_permission(text), public.fee_for(public.resident_status, date),
-  public.generate_invoices(date, date), public.apply_fee_rules(date, boolean),
+  public.generate_invoices(date, date), public.apply_fee_rules(date, boolean, uuid),
   public.render_billing_message(uuid, text) to authenticated;
 grant execute on function public.public_dashboard(), public.public_block_grid(),
   public.public_house_status(text), public.public_monthly(integer) to anon, authenticated;
@@ -550,6 +591,13 @@ create policy expenses_insert on public.expenses for insert to authenticated
 create policy expenses_update on public.expenses for update to authenticated
   using (public.has_permission('expenses.write')) with check (public.has_permission('expenses.write'));
 create policy expenses_delete on public.expenses for delete to authenticated using (public.has_permission('finance.delete'));
+
+create policy incomes_read   on public.incomes for select to authenticated using (public.has_permission('payments.read'));
+create policy incomes_insert on public.incomes for insert to authenticated
+  with check (public.has_permission('payments.write') and recorded_by = (select auth.uid()));
+create policy incomes_update on public.incomes for update to authenticated
+  using (public.has_permission('payments.write')) with check (public.has_permission('payments.write'));
+create policy incomes_delete on public.incomes for delete to authenticated using (public.has_permission('finance.delete'));
 
 create policy templates_all on public.message_templates for all to authenticated
   using (public.has_permission('billing.send')) with check (public.has_permission('billing.send'));
