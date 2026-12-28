@@ -121,39 +121,22 @@ export default function Dashboard({ withSearch = false }: { withSearch?: boolean
   if (!data) return <>{search}<div className="c mu">Memuat data...</div></>;
 
   const { d, grid } = data;
-  const nt = Number(d.by_status?.tetap ?? 0), nv = Number(d.by_status?.visitor ?? 0), tot = Math.max(nt + nv, 1);
+  const nt = Number(d.by_status?.tetap ?? 0), nv = Number(d.by_status?.visitor ?? 0);
   const blocks = [...new Set(grid.map((g) => g.block as string))].sort();
+  const year = new Date().getFullYear();
 
   return (
     <>
       {search}
-      <div style={{ height: 10 }} />
+      <div style={{ height: 6 }} />
       <div className="g g4">
         <div className="st lime"><small>Saldo kas</small><b>{rp(d.balance)}</b></div>
-        <div className="st"><small>Iuran masuk {MN[new Date().getMonth()]}</small><b>{rp(d.income_this_month)}</b></div>
-        <div className="st"><small>Total tunggakan</small><b>{rp(d.outstanding_total)}</b></div>
-        <div className="st"><small>Rumah lunas</small><b>{d.houses_paid} dari {d.houses_active}</b></div>
+        <div className="st"><small>Warga aktif iuran</small><b>{d.houses_active} warga</b><small>Tetap {nt} · Visitor {nv}</small></div>
+        <div className="st"><small>Total pemasukan {year}</small><b>{rp(d.income_year)}</b></div>
+        <div className="st"><small>Pengeluaran berjalan {year}</small><b>{rp(d.spending_year)}</b></div>
       </div>
-      <div className="g g3" style={{ marginTop: 10 }}>
-        <Chart />
-        <div className="c" style={{ margin: 0 }}>
-          <h2>Warga aktif iuran</h2>
-          <div className="bub">
-            <div style={{ width: 70 + (80 * nt) / tot, height: 70 + (80 * nt) / tot, background: 'var(--lime)', color: '#13210a', fontSize: 22 }}>{nt}<small>Tetap</small></div>
-            <div style={{ width: 60 + (50 * nv) / tot, height: 60 + (50 * nv) / tot, background: '#9db7ff', color: '#0b2a6b', marginLeft: -14, fontSize: 18 }}>{nv}<small>Visitor</small></div>
-          </div>
-          {blocks.map((b) => {
-            const x = grid.filter((g) => g.block === b), p = Math.round((x.filter((g) => g.months_overdue === 0).length / x.length) * 100);
-            return (
-              <div key={b}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}><small>Blok {b} lunas</small><small>{p}%</small></div>
-                <div className="pb"><i style={{ width: `${p}%` }} /></div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-      <div className="c" style={{ marginTop: 10 }}>
+      <div style={{ marginTop: 6 }}><Chart /></div>
+      <div className="c">
         <h2>Data iuran per blok</h2>
         <div className="lg">
           <span><i style={{ background: '#d9f4e2' }} />Lunas</span><span><i style={{ background: '#fff1b3' }} />Kurang 1 bln</span>

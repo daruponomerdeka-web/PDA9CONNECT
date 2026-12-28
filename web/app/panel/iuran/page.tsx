@@ -20,12 +20,13 @@ export default function Iuran() {
   const [bad, setBad] = useState('');
   const [preview, setPreview] = useState<Row | null>(null);
   const { data, err, reload } = useLoad(async () => {
-    const [r, d] = await Promise.all([
+    const [r, d, sp] = await Promise.all([
       sb().from('fee_rules').select('*').order('effective_from', { ascending: false }),
       sb().from('v_monthly_dues').select('*').order('period', { ascending: false }).limit(24),
+      sb().from('houses').select('code,resident_name,custom_fee,status,is_active').not('custom_fee', 'is', null).order('code'),
     ]);
     if (r.error) throw r.error;
-    return { rules: r.data as Row[], dues: (d.data ?? []) as Row[] };
+    return { rules: r.data as Row[], dues: (d.data ?? []) as Row[], special: (sp.data ?? []) as Row[] };
   });
   useEffect(() => {
     if (!data) return;
@@ -91,6 +92,15 @@ export default function Iuran() {
             ))}</tbody>
           </table></div>
         )}
+      </div>
+
+      <div className="c">
+        <h2>Rumah dengan iuran khusus ({data?.special.length ?? 0})</h2>
+        <small>Diatur per rumah di menu Warga (Ubah, kolom Iuran khusus). Rumah lain mengikuti aturan umum di atas.</small>
+        {data && data.special.length === 0 && <p className="mu">Belum ada rumah dengan iuran khusus.</p>}
+        {data?.special.map((h) => (
+          <div className="row" key={h.code}><div><b>{h.code}</b> {h.resident_name} <small>{h.status === 'tetap' ? 'Tetap' : 'Visitor'}{h.is_active ? '' : ' · nonaktif'}</small></div><b>{rp(h.custom_fee)}</b></div>
+        ))}
       </div>
 
       <div className="c">

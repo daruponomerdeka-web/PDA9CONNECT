@@ -10,8 +10,10 @@ import { ErrorBox, TopBar } from '@/components/ui';
 const TABS = [
   { href: '/panel', label: 'Dasbor', perm: null },
   { href: '/panel/warga', label: 'Warga', perm: 'houses.read' },
+  { href: '/panel/impor', label: 'Impor', perm: 'houses.write' },
   { href: '/panel/tagihan', label: 'Tagihan', perm: 'payments.read' },
   { href: '/panel/kas', label: 'Kas', perm: 'reports.read' },
+  { href: '/panel/laporan', label: 'Laporan', perm: 'reports.read' },
   { href: '/panel/tagih-wa', label: 'Tagih WA', perm: 'billing.send' },
   { href: '/panel/iuran', label: 'Iuran', perm: 'fees.manage' },
   { href: '/panel/pengguna', label: 'Pengguna', perm: 'users.manage' },

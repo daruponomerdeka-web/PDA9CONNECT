@@ -5,7 +5,7 @@ import { useLoad } from '@/lib/useLoad';
 import { ErrorBox } from '@/components/ui';
 
 const ACT: Record<string, string> = { INSERT: 'Menambah', UPDATE: 'Mengubah', DELETE: 'Menghapus' };
-const TBL: Record<string, string> = { houses: 'warga', payments: 'pembayaran', expenses: 'pengeluaran', fee_rules: 'aturan iuran', profiles: 'pengguna', invoices: 'tagihan', roles: 'role', billing_reminders: 'penagihan WA' };
+const TBL: Record<string, string> = { houses: 'warga', payments: 'pembayaran', expenses: 'pengeluaran', fee_rules: 'aturan iuran', profiles: 'pengguna', invoices: 'tagihan', incomes: 'pemasukan manual', roles: 'role', billing_reminders: 'penagihan WA' };
 
 export default function Audit() {
   const { data, err } = useLoad(async () => {
