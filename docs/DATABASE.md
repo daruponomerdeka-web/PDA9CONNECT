@@ -17,6 +17,7 @@ erDiagram
 | Tabel | Fungsi |
 |---|---|
 | `houses` | Data rumah dan warga: blok, nomor, kode otomatis (G1-17), nama, nomor WhatsApp, status Tetap/Visitor, aktif atau tidak |
+| `houses.custom_fee` | Iuran khusus per rumah (kosong = ikut `fee_rules`). `apply_fee_rules(bulan, pratinjau, rumah)` menyesuaikan tagihan yang sudah ada |
 | `fee_rules` | Nominal iuran per status, berversi per tanggal berlaku. Diatur Admin |
 | `invoices` | Tagihan per rumah per bulan (dibuat otomatis) |
 | `payments` | Pembayaran iuran. Boleh sebagian, otomatis menutup tagihan tertua lebih dulu |
